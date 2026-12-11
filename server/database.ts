@@ -2,6 +2,30 @@ import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 
+export interface Transaction {
+  id: string;
+  type: "income" | "expense";
+  amount: number;
+  category: string;
+  date: string;
+  description: string;
+  account: string;
+  note: string;
+  createdAt: number;
+}
+
+export interface TransactionRow extends Record<string, unknown> {
+  id: string;
+  type: "income" | "expense";
+  amount: string | number;
+  category: string;
+  date: string;
+  description: string;
+  account: string;
+  note: string;
+  createdAt: string | number | bigint;
+}
+
 const schema = `
   CREATE TABLE IF NOT EXISTS users (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -34,7 +58,7 @@ const schema = `
     ON transactions (user_id, legacy_id) WHERE legacy_id IS NOT NULL;
 `;
 
-export async function openDatabase() {
+export async function openDatabase(): Promise<PGlite> {
   const dataPath = path.resolve(process.env.DATABASE_PATH || ".data/postgres");
   await mkdir(path.dirname(dataPath), { recursive: true });
   const database = new PGlite(dataPath);
@@ -55,7 +79,7 @@ export const transactionColumns = `
   (extract(epoch from created_at) * 1000)::bigint AS "createdAt"
 `;
 
-export function serializeTransaction(row) {
+export function serializeTransaction(row: TransactionRow): Transaction {
   return {
     ...row,
     amount: Number(row.amount),

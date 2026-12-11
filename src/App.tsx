@@ -1,6 +1,68 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import type { ChangeEvent, FormEvent, ReactNode } from "react";
 
-const CATEGORIES = {
+type TransactionType = "income" | "expense";
+type AuthMode = "login" | "register";
+type AuthStatus = "checking" | "authenticated" | "unauthenticated";
+type TransactionFilter = "all" | TransactionType;
+type NavSection = "dashboard" | "transaksi";
+type IconName = "wallet" | "dashboard" | "transactions" | "lock" | "plus" | "income" | "expense" | "search" | "export" | "edit" | "delete" | "empty";
+
+interface Transaction {
+  id: string;
+  type: TransactionType;
+  amount: number;
+  category: string;
+  date: string;
+  description: string;
+  account?: string;
+  note?: string;
+  createdAt?: number;
+}
+
+function isTransactionFilter(value: string): value is TransactionFilter {
+  return value === "all" || value === "income" || value === "expense";
+}
+
+interface TransactionForm {
+  amount: string;
+  category: string;
+  date: string;
+  description: string;
+  account: string;
+  note: string;
+}
+
+interface AuthUser {
+  id: string;
+  email: string;
+}
+
+interface AuthCredentials {
+  email: string;
+  password: string;
+}
+
+interface ApiRequestError extends Error {
+  status?: number;
+}
+
+interface AuthScreenProps {
+  mode: AuthMode;
+  onModeChange: (mode: AuthMode) => void;
+  onSubmit: (credentials: AuthCredentials) => void;
+  busy: boolean;
+  error: string;
+}
+
+interface TransactionDialogProps {
+  open: boolean;
+  transaction: Transaction | null;
+  onClose: () => void;
+  onSave: (transaction: Transaction) => void;
+}
+
+const CATEGORIES: Record<TransactionType, string[]> = {
   expense: ["Makanan", "Transportasi", "Belanja", "Tagihan", "Hiburan", "Kesehatan", "Pendidikan", "Lainnya"],
   income: ["Gaji", "Freelance", "Investasi", "Hadiah", "Lainnya"]
 };
@@ -19,81 +81,112 @@ const dateFormatter = new Intl.DateTimeFormat("id-ID", {
 });
 const monthFormatter = new Intl.DateTimeFormat("id-ID", { month: "long", year: "numeric" });
 
-function localDateString(date = new Date()) {
+function localDateString(date: Date = new Date()): string {
   const year = date.getFullYear();
   const month = String(date.getMonth() + 1).padStart(2, "0");
   const day = String(date.getDate()).padStart(2, "0");
   return `${year}-${month}-${day}`;
 }
 
-function currentMonthKey() {
+function currentMonthKey(): string {
   return localDateString().slice(0, 7);
 }
 
-function formatCurrency(value) {
+function formatCurrency(value: number): string {
   return currencyFormatter.format(value).replace(/\u00a0/g, " ");
 }
 
-function formatDate(value) {
+function formatDate(value: string): string {
   const [year, month, day] = value.split("-").map(Number);
   return dateFormatter.format(new Date(year, month - 1, day));
 }
 
-function formatMonth(monthKey) {
+function formatMonth(monthKey: string): string {
   const [year, month] = monthKey.split("-").map(Number);
   return monthFormatter.format(new Date(year, month - 1, 1));
 }
 
-async function apiRequest(path, options = {}) {
-  let response;
+function errorMessage(error: unknown, fallback: string): string {
+  return error instanceof Error ? error.message : fallback;
+}
+
+function errorStatus(error: unknown): number | undefined {
+  return error instanceof Error && "status" in error && typeof error.status === "number"
+    ? error.status
+    : undefined;
+}
+
+function requirePayload<T>(payload: T | null): T {
+  if (payload === null) throw new Error("Respons backend kosong.");
+  return payload;
+}
+
+async function apiRequest<T>(path: string, options: RequestInit = {}): Promise<T | null> {
+  let response: Response;
   try {
+    const headers = new Headers(options.headers);
+    if (options.body) headers.set("Content-Type", "application/json");
     response = await fetch(path, {
       ...options,
       credentials: "same-origin",
-      headers: {
-        ...(options.headers || {}),
-        ...(options.body ? { "Content-Type": "application/json" } : {})
-      }
+      headers
     });
   } catch (error) {
     console.error("Backend tidak dapat dihubungi:", error);
     throw new Error("Backend tidak dapat dihubungi. Pastikan server berjalan dengan npm run dev.");
   }
   if (response.status === 204) return null;
-  const payload = await response.json().catch(() => ({}));
+  let payload: unknown;
+  try {
+    payload = await response.json();
+  } catch {
+    payload = {};
+  }
   if (!response.ok) {
-    const error = new Error(payload.error || "Permintaan gagal diproses.");
+    const message = payload && typeof payload === "object" && "error" in payload && typeof payload.error === "string"
+      ? payload.error
+      : "Permintaan gagal diproses.";
+    const error = new Error(message) as ApiRequestError;
     error.status = response.status;
     throw error;
   }
-  return payload;
+  return payload as T;
 }
 
-function readLegacyTransactions() {
-  const saved = localStorage.getItem(LEGACY_STORAGE_KEY);
-  if (!saved) return [];
-  const parsed = JSON.parse(saved);
-  if (!Array.isArray(parsed)) throw new Error("Format data lama tidak valid.");
-  const valid = parsed.every((item) =>
-    item &&
-    typeof item.id === "string" &&
+function isTransaction(value: unknown): value is Transaction {
+  if (!value || typeof value !== "object") return false;
+  const item = value as Record<string, unknown>;
+  return typeof item.id === "string" &&
     (item.type === "income" || item.type === "expense") &&
     Number.isSafeInteger(item.amount) &&
+    typeof item.amount === "number" &&
     item.amount > 0 &&
     typeof item.category === "string" &&
     typeof item.date === "string" &&
-    typeof item.description === "string"
-  );
-  if (!valid) throw new Error("Sebagian data lama tidak valid; data lokal tetap disimpan.");
-  return parsed;
+    typeof item.description === "string" &&
+    (item.account === undefined || typeof item.account === "string") &&
+    (item.note === undefined || typeof item.note === "string") &&
+    (item.createdAt === undefined || typeof item.createdAt === "number");
 }
 
-function sortTransactions(items) {
+function readLegacyTransactions(): Transaction[] {
+  const saved = localStorage.getItem(LEGACY_STORAGE_KEY);
+  if (!saved) return [];
+  const parsed: unknown = JSON.parse(saved);
+  if (!Array.isArray(parsed)) throw new Error("Format data lama tidak valid.");
+  const transactions = parsed.filter(isTransaction);
+  if (transactions.length !== parsed.length) {
+    throw new Error("Sebagian data lama tidak valid; data lokal tetap disimpan.");
+  }
+  return transactions;
+}
+
+function sortTransactions(items: Transaction[]): Transaction[] {
   return [...items].sort((a, b) => b.date.localeCompare(a.date) || (b.createdAt || 0) - (a.createdAt || 0));
 }
 
-function Icon({ name }) {
-  let shape;
+function Icon({ name }: { name: IconName }) {
+  let shape: ReactNode;
   switch (name) {
     case "wallet":
       shape = <><path d="M4.5 7.5h15v11h-15z" /><path d="M4.5 9V6.8c0-.7.5-1.3 1.2-1.4l11.6-1.8c.9-.1 1.7.5 1.7 1.4v2.5M15.5 13h4M7.5 12.5h.01" /></>;
@@ -137,11 +230,18 @@ function Icon({ name }) {
   return <svg viewBox="0 0 24 24" aria-hidden="true">{shape}</svg>;
 }
 
-function TransactionIcon({ type }) {
+function TransactionIcon({ type }: { type: TransactionType }) {
   return <span className={`transaction-icon ${type}`} aria-hidden="true"><Icon name={type} /></span>;
 }
 
-function SummaryCard({ label, value, icon, iconClass, className = "", footnote }) {
+function SummaryCard({ label, value, icon, iconClass, className = "", footnote }: {
+  label: string;
+  value: string;
+  icon: IconName;
+  iconClass: string;
+  className?: string;
+  footnote: ReactNode;
+}) {
   return (
     <article className={`summary-card ${className}`}>
       <div className="card-topline">
@@ -154,11 +254,11 @@ function SummaryCard({ label, value, icon, iconClass, className = "", footnote }
   );
 }
 
-function AuthScreen({ mode, onModeChange, onSubmit, busy, error }) {
+function AuthScreen({ mode, onModeChange, onSubmit, busy, error }: AuthScreenProps) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
 
-  function submit(event) {
+  function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     onSubmit({ email, password });
   }
@@ -180,11 +280,11 @@ function AuthScreen({ mode, onModeChange, onSubmit, busy, error }) {
         <form onSubmit={submit}>
           <label className="field-group">
             <span className="field-label">Email</span>
-            <input type="email" autoComplete="email" maxLength="254" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="nama@email.com" required />
+            <input type="email" autoComplete="email" maxLength={254} value={email} onChange={(event) => setEmail(event.target.value)} placeholder="nama@email.com" required />
           </label>
           <label className="field-group">
             <span className="field-label">Kata sandi</span>
-            <input type="password" autoComplete={mode === "register" ? "new-password" : "current-password"} minLength="8" maxLength="128" value={password} onChange={(event) => setPassword(event.target.value)} placeholder="Minimal 8 karakter" required />
+            <input type="password" autoComplete={mode === "register" ? "new-password" : "current-password"} minLength={8} maxLength={128} value={password} onChange={(event) => setPassword(event.target.value)} placeholder="Minimal 8 karakter" required />
           </label>
           {error && <p className="form-error auth-error" role="alert">{error}</p>}
           <button className="button button-primary auth-submit" type="submit" disabled={busy}>
@@ -197,10 +297,10 @@ function AuthScreen({ mode, onModeChange, onSubmit, busy, error }) {
   );
 }
 
-function TransactionDialog({ open, transaction, onClose, onSave }) {
-  const dialogRef = useRef(null);
-  const [type, setType] = useState("expense");
-  const [form, setForm] = useState({
+function TransactionDialog({ open, transaction, onClose, onSave }: TransactionDialogProps) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const [type, setType] = useState<TransactionType>("expense");
+  const [form, setForm] = useState<TransactionForm>({
     amount: "",
     category: CATEGORIES.expense[0],
     date: localDateString(),
@@ -208,7 +308,7 @@ function TransactionDialog({ open, transaction, onClose, onSave }) {
     account: ACCOUNTS[0],
     note: ""
   });
-  const [error, setError] = useState("");
+  const [error, setError] = useState<string>("");
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -236,16 +336,16 @@ function TransactionDialog({ open, transaction, onClose, onSave }) {
     ? CATEGORIES[type]
     : [form.category, ...CATEGORIES[type]];
 
-  function updateField(event) {
+  function updateField(event: ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) {
     setForm((current) => ({ ...current, [event.target.name]: event.target.value }));
   }
 
-  function changeType(nextType) {
+  function changeType(nextType: TransactionType) {
     setType(nextType);
     setForm((current) => ({ ...current, category: CATEGORIES[nextType][0] }));
   }
 
-  function submit(event) {
+  function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const amount = Number(form.amount);
     if (!Number.isSafeInteger(amount) || amount <= 0) {
@@ -262,7 +362,7 @@ function TransactionDialog({ open, transaction, onClose, onSave }) {
       setError("Nama transaksi wajib diisi.");
       return;
     }
-    onSave({
+    const savedTransaction: Transaction = {
       id: transaction?.id || (globalThis.crypto && typeof globalThis.crypto.randomUUID === "function"
         ? globalThis.crypto.randomUUID()
         : `${Date.now()}-${Math.random().toString(16).slice(2)}`),
@@ -274,7 +374,8 @@ function TransactionDialog({ open, transaction, onClose, onSave }) {
       account: form.account,
       note: form.note.trim(),
       createdAt: transaction?.createdAt || Date.now()
-    });
+    };
+    onSave(savedTransaction);
   }
 
   return (
@@ -303,9 +404,9 @@ function TransactionDialog({ open, transaction, onClose, onSave }) {
           <label className="field-group"><span className="field-label">Kategori</span><select name="category" value={form.category} onChange={updateField} required>{categories.map((category) => <option key={category}>{category}</option>)}</select></label>
           <label className="field-group"><span className="field-label">Tanggal</span><input name="date" type="date" value={form.date} onChange={updateField} required /></label>
         </div>
-        <label className="field-group"><span className="field-label">Nama transaksi</span><input name="description" type="text" maxLength="80" placeholder="Contoh: Belanja mingguan" value={form.description} onChange={updateField} required /></label>
+        <label className="field-group"><span className="field-label">Nama transaksi</span><input name="description" type="text" maxLength={80} placeholder="Contoh: Belanja mingguan" value={form.description} onChange={updateField} required /></label>
         <label className="field-group"><span className="field-label">Akun / dompet</span><select name="account" value={form.account} onChange={updateField}>{ACCOUNTS.map((account) => <option key={account}>{account}</option>)}</select></label>
-        <label className="field-group"><span className="field-label">Catatan <span className="optional">(opsional)</span></span><textarea name="note" rows="2" maxLength="180" placeholder="Tambahkan detail jika perlu" value={form.note} onChange={updateField} /></label>
+        <label className="field-group"><span className="field-label">Catatan <span className="optional">(opsional)</span></span><textarea name="note" rows={2} maxLength={180} placeholder="Tambahkan detail jika perlu" value={form.note} onChange={updateField} /></label>
         {error && <p className="form-error" role="alert">{error}</p>}
         <div className="dialog-actions">
           <button className="button button-secondary" type="button" onClick={onClose}>Batal</button>
@@ -317,41 +418,45 @@ function TransactionDialog({ open, transaction, onClose, onSave }) {
 }
 
 function App() {
-  const [transactions, setTransactions] = useState([]);
+  const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [toast, setToast] = useState("");
-  const [authStatus, setAuthStatus] = useState("checking");
-  const [authMode, setAuthMode] = useState("login");
+  const [authStatus, setAuthStatus] = useState<AuthStatus>("checking");
+  const [authMode, setAuthMode] = useState<AuthMode>("login");
   const [authError, setAuthError] = useState("");
   const [authBusy, setAuthBusy] = useState(false);
-  const [user, setUser] = useState(null);
+  const [user, setUser] = useState<AuthUser | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
-  const [editingTransaction, setEditingTransaction] = useState(null);
+  const [editingTransaction, setEditingTransaction] = useState<Transaction | null>(null);
   const [search, setSearch] = useState("");
-  const [typeFilter, setTypeFilter] = useState("all");
+  const [typeFilter, setTypeFilter] = useState<TransactionFilter>("all");
   const [monthFilter, setMonthFilter] = useState("");
-  const [activeNav, setActiveNav] = useState("dashboard");
+  const [activeNav, setActiveNav] = useState<NavSection>("dashboard");
   const currentMonth = currentMonthKey();
   const todayLabel = new Intl.DateTimeFormat("id-ID", {
     weekday: "long", day: "numeric", month: "long", year: "numeric"
   }).format(new Date());
 
-  async function loadAccountTransactions() {
-    const { transactions: savedTransactions } = await apiRequest("/api/transactions");
+  async function loadAccountTransactions(): Promise<Transaction[]> {
+    const { transactions: savedTransactions } = requirePayload(
+      await apiRequest<{ transactions: Transaction[] }>("/api/transactions")
+    );
     let legacyTransactions;
     try {
       legacyTransactions = readLegacyTransactions();
     } catch (error) {
       console.error("Gagal membaca transaksi lama:", error);
-      showToast(error.message || "Data lama tidak dapat dibaca.");
+      showToast(errorMessage(error, "Data lama tidak dapat dibaca."));
       return savedTransactions;
     }
     if (legacyTransactions.length === 0) return savedTransactions;
 
-    const result = await apiRequest("/api/transactions/import", {
+    const result = requirePayload(await apiRequest<{ imported: number }>("/api/transactions/import", {
       method: "POST",
       body: JSON.stringify({ transactions: legacyTransactions })
-    });
-    const { transactions } = await apiRequest("/api/transactions");
+    }));
+    const { transactions } = requirePayload(
+      await apiRequest<{ transactions: Transaction[] }>("/api/transactions")
+    );
     try {
       localStorage.removeItem(LEGACY_STORAGE_KEY);
     } catch (error) {
@@ -365,7 +470,9 @@ function App() {
     let active = true;
     async function restoreSession() {
       try {
-        const { user: currentUser } = await apiRequest("/api/auth/me");
+        const { user: currentUser } = requirePayload(
+          await apiRequest<{ user: AuthUser }>("/api/auth/me")
+        );
         const savedTransactions = await loadAccountTransactions();
         if (!active) return;
         setUser(currentUser);
@@ -373,7 +480,7 @@ function App() {
         setAuthStatus("authenticated");
       } catch (error) {
         if (!active) return;
-        if (error.status !== 401) setAuthError(error.message);
+        if (errorStatus(error) !== 401) setAuthError(errorMessage(error, "Gagal memulihkan sesi."));
         setAuthStatus("unauthenticated");
       }
     }
@@ -410,25 +517,27 @@ function App() {
   }, [transactions, typeFilter, monthFilter, search]);
 
   const spendingByCategory = useMemo(() => {
-    const totals = new Map();
+    const totals = new Map<string, number>();
     monthlyTransactions
       .filter((item) => item.type === "expense")
       .forEach((item) => totals.set(item.category, (totals.get(item.category) || 0) + item.amount));
     return [...totals.entries()].sort((a, b) => b[1] - a[1]);
   }, [monthlyTransactions]);
 
-  function showToast(message) {
+  function showToast(message: string) {
     setToast(message);
   }
 
-  async function submitAuth({ email, password }) {
+  async function submitAuth({ email, password }: AuthCredentials) {
     setAuthBusy(true);
     setAuthError("");
     try {
-      const { user: currentUser } = await apiRequest(`/api/auth/${authMode === "register" ? "register" : "login"}`, {
+      const { user: currentUser } = requirePayload(
+        await apiRequest<{ user: AuthUser }>(`/api/auth/${authMode === "register" ? "register" : "login"}`, {
         method: "POST",
         body: JSON.stringify({ email, password })
-      });
+        })
+      );
       const savedTransactions = await loadAccountTransactions();
       setUser(currentUser);
       setTransactions(savedTransactions);
@@ -436,7 +545,7 @@ function App() {
       setAuthError("");
       setToast(authMode === "register" ? "Akun berhasil dibuat." : "");
     } catch (error) {
-      setAuthError(error.message);
+      setAuthError(errorMessage(error, "Permintaan autentikasi gagal."));
     } finally {
       setAuthBusy(false);
     }
@@ -450,55 +559,56 @@ function App() {
       setAuthStatus("unauthenticated");
       setAuthMode("login");
     } catch (error) {
-      showToast(error.message);
+      showToast(errorMessage(error, "Tidak dapat keluar dari akun."));
     }
   }
 
-  function openDialog(transaction = null) {
+  function openDialog(transaction: Transaction | null = null) {
     setEditingTransaction(transaction);
     setDialogOpen(true);
   }
 
-  function closeDialog() {
+  function closeDialog(): void {
     setDialogOpen(false);
     setEditingTransaction(null);
   }
 
-  async function saveTransaction(transaction) {
-    const isEditing = Boolean(editingTransaction);
+  async function saveTransaction(transaction: Transaction): Promise<void> {
+    const transactionId = editingTransaction?.id;
+    const isEditing = transactionId !== undefined;
     try {
-      const saved = await apiRequest(
-        isEditing ? `/api/transactions/${editingTransaction.id}` : "/api/transactions",
+      const saved = requirePayload(await apiRequest<{ transaction: Transaction }>(
+        isEditing ? `/api/transactions/${transactionId}` : "/api/transactions",
         {
           method: isEditing ? "PUT" : "POST",
           body: JSON.stringify(transaction)
         }
-      );
+      ));
       setTransactions((current) => sortTransactions(
         isEditing
-          ? current.map((item) => item.id === editingTransaction.id ? saved.transaction : item)
+          ? current.map((item) => item.id === transactionId ? saved.transaction : item)
           : [...current, saved.transaction]
       ));
       setDialogOpen(false);
       setEditingTransaction(null);
       showToast(isEditing ? "Perubahan transaksi tersimpan." : "Transaksi berhasil dicatat.");
     } catch (error) {
-      showToast(error.message);
+      showToast(errorMessage(error, "Transaksi tidak dapat disimpan."));
     }
   }
 
-  async function deleteTransaction(transaction) {
+  async function deleteTransaction(transaction: Transaction): Promise<void> {
     if (!window.confirm(`Hapus transaksi "${transaction.description}"?`)) return;
     try {
-      await apiRequest(`/api/transactions/${transaction.id}`, { method: "DELETE" });
+      await apiRequest<unknown>(`/api/transactions/${transaction.id}`, { method: "DELETE" });
       setTransactions((current) => current.filter((item) => item.id !== transaction.id));
       showToast("Transaksi berhasil dihapus.");
     } catch (error) {
-      showToast(error.message);
+      showToast(errorMessage(error, "Transaksi tidak dapat dihapus."));
     }
   }
 
-  function exportCsv() {
+  function exportCsv(): void {
     if (transactions.length === 0) {
       showToast("Belum ada transaksi untuk diekspor.");
       return;
@@ -530,7 +640,7 @@ function App() {
     showToast("File CSV berhasil diunduh.");
   }
 
-  function clearFilters() {
+  function clearFilters(): void {
     setSearch("");
     setTypeFilter("all");
     setMonthFilter("");
@@ -645,7 +755,9 @@ function App() {
                 </label>
                 <label className="select-wrap">
                   <span className="sr-only">Filter jenis transaksi</span>
-                  <select value={typeFilter} onChange={(event) => setTypeFilter(event.target.value)}>
+                  <select value={typeFilter} onChange={(event) => {
+                    if (isTransactionFilter(event.target.value)) setTypeFilter(event.target.value);
+                  }}>
                     <option value="all">Semua jenis</option><option value="income">Pemasukan</option><option value="expense">Pengeluaran</option>
                   </select>
                 </label>
