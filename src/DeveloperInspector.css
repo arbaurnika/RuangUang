@@ -1,0 +1,22 @@
+.dev-inspector {
+  position: fixed;
+  z-index: 10000;
+  width: min(340px, calc(100vw - 24px));
+  max-height: 220px;
+  overflow: hidden;
+  padding: 11px 12px 9px;
+  border: 1px solid #40534a;
+  border-radius: 6px;
+  color: #e5eee8;
+  background: #17231e;
+  box-shadow: 0 8px 26px #0e181340;
+  pointer-events: none;
+  font-family: "DM Sans", sans-serif;
+}
+.dev-inspector-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: #a9c5b3; font-size: 9px; font-weight: 700; letter-spacing: .7px; }
+.dev-inspector kbd { padding: 3px 5px; border: 1px solid #40534a; border-radius: 3px; color: #d3ded7; font: 9px "DM Sans", sans-serif; letter-spacing: 0; }
+.dev-inspector-component { margin-top: 8px; color: #fff; font-size: 12px; font-weight: 600; }
+.dev-inspector-location { margin-top: 2px; color: #a9c5b3; font: 10px Consolas, monospace; }
+.dev-inspector pre { max-height: 105px; overflow: hidden; margin: 8px -12px 0; padding: 8px 12px; border-top: 1px solid #314139; color: #d4dfd8; background: #1d2b24; font: 9px/1.45 Consolas, monospace; white-space: pre-wrap; }
+.dev-inspector-hint { margin: 14px 0; color: #e5eee8; font-size: 11px; }
+.dev-inspector-footer { margin-top: 7px; color: #9caaa1; font-size: 9px; }
