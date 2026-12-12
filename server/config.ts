@@ -5,7 +5,11 @@ import path from "node:path";
 
 const secretPath = path.resolve(".data/session-secret");
 
-async function getSessionSecret() {
+function isNodeError(error: unknown): error is NodeJS.ErrnoException {
+  return error instanceof Error && "code" in error;
+}
+
+async function getSessionSecret(): Promise<string> {
   if (process.env.SESSION_SECRET) {
     if (process.env.SESSION_SECRET.length < 32) {
       throw new Error("SESSION_SECRET harus memiliki minimal 32 karakter.");
@@ -21,7 +25,7 @@ async function getSessionSecret() {
   try {
     return (await readFile(secretPath, "utf8")).trim();
   } catch (error) {
-    if (error.code !== "ENOENT") throw error;
+    if (!isNodeError(error) || error.code !== "ENOENT") throw error;
   }
 
   const secret = randomBytes(48).toString("base64url");
@@ -29,14 +33,21 @@ async function getSessionSecret() {
     await writeFile(secretPath, secret, { flag: "wx", mode: 0o600 });
     return secret;
   } catch (error) {
-    if (error.code !== "EEXIST") throw error;
+    if (!isNodeError(error) || error.code !== "EEXIST") throw error;
     return (await readFile(secretPath, "utf8")).trim();
   }
 }
 
-export const config = {
+interface AppConfig {
+  host: string;
+  port: number;
+  production: boolean;
+  sessionSecret: string;
+}
+
+export const config: AppConfig = {
   host: process.env.API_HOST || (process.env.NODE_ENV === "production" ? "0.0.0.0" : "127.0.0.1"),
-  port: Number(process.env.API_PORT || 3001),
+  port: Number(process.env.PORT || process.env.API_PORT || 3001),
   production: process.env.NODE_ENV === "production",
   sessionSecret: await getSessionSecret()
 };

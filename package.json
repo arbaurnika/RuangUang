@@ -5,10 +5,11 @@
   "type": "module",
   "scripts": {
     "dev": "concurrently -k -n api,web -c green,blue \"npm:dev:api\" \"npm:dev:web\"",
-    "dev:api": "node --watch server/index.js",
+    "dev:api": "tsx watch server/index.ts",
     "dev:web": "vite",
-    "start": "node server/index.js",
-    "build": "vite build",
+    "start": "node server-dist/index.js",
+    "build": "npm run typecheck && tsc -p tsconfig.server.json && vite build",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.server.json",
     "preview": "vite preview"
   },
   "dependencies": {
@@ -23,8 +24,17 @@
     "react-dom": "^19.1.0"
   },
   "devDependencies": {
+    "@types/cookie-parser": "^1.4.10",
+    "@types/express": "^5.0.6",
+    "@types/jsonwebtoken": "^9.0.10",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^4.4.1",
     "concurrently": "^10.1.0",
+    "shadcn": "^4.24.1",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
     "vite": "^6.3.5"
   }
 }
