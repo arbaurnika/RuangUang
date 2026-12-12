@@ -17,6 +17,22 @@ Database tersimpan persisten di `.data/postgres`. Pada mode development, secret 
 
 Jika sebelumnya ada transaksi di `localStorage` browser, aplikasi akan mencoba memindahkannya ke database setelah akun masuk. Data lokal hanya dihapus setelah proses impor dan pembacaan ulang berhasil.
 
+### Deploy gratis ke Railway
+
+1. Push project ke GitHub, lalu buat project Railway dari repository tersebut.
+2. Pada service aplikasi, atur build command `npm run build` dan start command `npm start`.
+3. Tambahkan volume dengan mount path `/data`.
+4. Tambahkan variable `NODE_ENV=production`, `DATABASE_PATH=/data/postgres`, dan `SESSION_SECRET` acak minimal 32 karakter. Buat secret secara lokal dengan:
+
+   ```bash
+   node -e "console.log(require('node:crypto').randomBytes(48).toString('base64url'))"
+   ```
+
+5. Deploy, lalu aktifkan public domain pada pengaturan Networking. Railway menyediakan `PORT` otomatis; backend memakai nilai tersebut dan mempertahankan `API_PORT` untuk development lokal.
+6. Periksa `https://<domain>/api/health`, lalu daftarkan akun.
+
+Volume menyimpan database agar tetap ada setelah restart/deploy. Database lokal di `.data/postgres` tidak ikut terunggah otomatis; siapkan migrasi data terlebih dahulu jika ingin membawa akun dan transaksi yang sudah ada. Paket gratis memiliki batas resource dan volume, serta service dapat tidur saat tidak aktif. Jangan simpan secret di Git.
+
 ## Inspector komponen (development)
 
 Saat menjalankan `npm run dev`, tahan `Alt` + `Ctrl` + `Shift` lalu arahkan kursor ke bagian UI. Inspector menampilkan nama komponen, lokasi file, dan cuplikan sumbernya. Lepaskan tombol modifier atau tekan `Esc` untuk menutupnya. Inspector dan kode sumbernya tidak disertakan dalam build production.

@@ -47,7 +47,7 @@ interface AppConfig {
 
 export const config: AppConfig = {
   host: process.env.API_HOST || (process.env.NODE_ENV === "production" ? "0.0.0.0" : "127.0.0.1"),
-  port: Number(process.env.API_PORT || 3001),
+  port: Number(process.env.PORT || process.env.API_PORT || 3001),
   production: process.env.NODE_ENV === "production",
   sessionSecret: await getSessionSecret()
 };
