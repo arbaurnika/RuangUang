@@ -27,12 +27,19 @@ Endpoint utama:
 
 - `POST /api/auth/register` dan `POST /api/auth/login`
 - `POST /api/auth/logout` dan `GET /api/auth/me`
+- `GET /api/accounts`, `POST /api/accounts`, `PUT /api/accounts/:id`, `DELETE /api/accounts/:id`
+- `GET /api/transfers` dan `POST /api/transfers`
+- `GET /api/budgets/:month` dan `PUT /api/budgets/:month` untuk anggaran bulanan (`YYYY-MM`)
 - `GET /api/transactions`
 - `POST /api/transactions/import` untuk migrasi data lokal lama
 - `POST /api/transactions`, `PUT /api/transactions/:id`, `DELETE /api/transactions/:id`
 - `GET /api/health`
 
 Kata sandi di-hash dengan bcrypt. Sesi memakai cookie `HttpOnly`, transaksi dibatasi ke pemilik akun, dan endpoint masuk/daftar diberi rate limit.
+
+Setiap akun baru dimulai dengan saldo Rp 0. Pemasukan dan pengeluaran dicatat ke akun yang dipilih; saldo akun dihitung dari transaksi tersebut. Transfer disimpan terpisah sebagai perpindahan saldo, sehingga tidak dihitung sebagai pemasukan atau pengeluaran dan tidak mengubah total saldo gabungan. Transfer melebihi saldo yang tersedia ditolak. Saat akun dihapus, seluruh transaksi dan transfer terkait ikut dihapus permanen. Transaksi akun lama otomatis dikaitkan ke akun dengan nama yang sama saat database diperbarui.
+
+Anggaran disimpan terpisah untuk setiap pengguna dan bulan. Penggunaan dihitung dari transaksi pengeluaran; halaman Anggaran menampilkan persentase pemakaian dan sisa batas, memberi peringatan mulai 80%, serta notifikasi saat transaksi membuat pengeluaran melewati batas.
 
 ## Production
 

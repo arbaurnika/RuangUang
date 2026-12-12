@@ -5,19 +5,48 @@ type TransactionType = "income" | "expense";
 type AuthMode = "login" | "register";
 type AuthStatus = "checking" | "authenticated" | "unauthenticated";
 type TransactionFilter = "all" | TransactionType;
-type NavSection = "dashboard" | "transaksi";
-type IconName = "wallet" | "dashboard" | "transactions" | "lock" | "plus" | "income" | "expense" | "search" | "export" | "edit" | "delete" | "empty";
+type NavSection = "dashboard" | "transaksi" | "akun" | "anggaran";
+type IconName = "wallet" | "dashboard" | "transactions" | "budget" | "lock" | "plus" | "income" | "expense" | "search" | "export" | "edit" | "delete" | "empty" | "transfer";
 
 interface Transaction {
   id: string;
+  accountId: string;
+  account: string;
   type: TransactionType;
   amount: number;
   category: string;
   date: string;
   description: string;
-  account?: string;
   note?: string;
   createdAt?: number;
+}
+
+interface LegacyTransaction extends Omit<Transaction, "accountId" | "account"> {
+  accountId?: string;
+  account?: string;
+}
+
+interface Wallet {
+  id: string;
+  name: string;
+  balance: number;
+}
+
+interface Transfer {
+  id: string;
+  fromAccountId: string;
+  fromAccount: string;
+  toAccountId: string;
+  toAccount: string;
+  amount: number;
+  date: string;
+  note: string;
+  createdAt: number;
+}
+
+interface Budget {
+  month: string;
+  amount: number;
 }
 
 function isTransactionFilter(value: string): value is TransactionFilter {
@@ -29,7 +58,15 @@ interface TransactionForm {
   category: string;
   date: string;
   description: string;
-  account: string;
+  accountId: string;
+  note: string;
+}
+
+interface TransferForm {
+  fromAccountId: string;
+  toAccountId: string;
+  amount: string;
+  date: string;
   note: string;
 }
 
@@ -58,17 +95,55 @@ interface AuthScreenProps {
 interface TransactionDialogProps {
   open: boolean;
   transaction: Transaction | null;
+  accounts: Wallet[];
   onClose: () => void;
   onSave: (transaction: Transaction) => void;
 }
 
+interface WalletDialogProps {
+  open: boolean;
+  wallet: Wallet | null;
+  onClose: () => void;
+  onSave: (name: string) => void;
+}
+
+interface TransferDialogProps {
+  open: boolean;
+  accounts: Wallet[];
+  onClose: () => void;
+  onSave: (transfer: Omit<TransferForm, "amount"> & { amount: number }) => void;
+}
+
+interface WalletManagementProps {
+  accounts: Wallet[];
+  transfers: Transfer[];
+  onAdd: () => void;
+  onRename: (wallet: Wallet) => void;
+  onDelete: (wallet: Wallet) => void;
+  onTransfer: () => void;
+}
+
+interface BudgetManagementProps {
+  month: string;
+  budget: Budget | null | undefined;
+  spending: number;
+  loading: boolean;
+  onMonthChange: (month: string) => void;
+  onSave: (month: string, amount: number) => Promise<void>;
+}
+
+interface BudgetSummaryProps {
+  budget: Budget | null | undefined;
+  spending: number;
+  month: string;
+  onManage: () => void;
+}
 const CATEGORIES: Record<TransactionType, string[]> = {
   expense: ["Makanan", "Transportasi", "Belanja", "Tagihan", "Hiburan", "Kesehatan", "Pendidikan", "Lainnya"],
   income: ["Gaji", "Freelance", "Investasi", "Hadiah", "Lainnya"]
 };
 const LEGACY_STORAGE_KEY = "ruanguang.transactions.v1";
 const CATEGORY_COLORS = ["#83b99a", "#e4b18a", "#a3a6d8", "#e29c9c", "#70b8ad", "#d0ad72", "#8eafd0", "#b5a2c9"];
-const ACCOUNTS = ["Tunai", "Bank", "E-wallet", "Kartu kredit"];
 const currencyFormatter = new Intl.NumberFormat("id-ID", {
   style: "currency",
   currency: "IDR",
@@ -153,7 +228,7 @@ async function apiRequest<T>(path: string, options: RequestInit = {}): Promise<T
   return payload as T;
 }
 
-function isTransaction(value: unknown): value is Transaction {
+function isTransaction(value: unknown): value is LegacyTransaction {
   if (!value || typeof value !== "object") return false;
   const item = value as Record<string, unknown>;
   return typeof item.id === "string" &&
@@ -164,12 +239,13 @@ function isTransaction(value: unknown): value is Transaction {
     typeof item.category === "string" &&
     typeof item.date === "string" &&
     typeof item.description === "string" &&
+    (item.accountId === undefined || typeof item.accountId === "string") &&
     (item.account === undefined || typeof item.account === "string") &&
     (item.note === undefined || typeof item.note === "string") &&
     (item.createdAt === undefined || typeof item.createdAt === "number");
 }
 
-function readLegacyTransactions(): Transaction[] {
+function readLegacyTransactions(): LegacyTransaction[] {
   const saved = localStorage.getItem(LEGACY_STORAGE_KEY);
   if (!saved) return [];
   const parsed: unknown = JSON.parse(saved);
@@ -185,6 +261,12 @@ function sortTransactions(items: Transaction[]): Transaction[] {
   return [...items].sort((a, b) => b.date.localeCompare(a.date) || (b.createdAt || 0) - (a.createdAt || 0));
 }
 
+function monthlyExpenseFor(items: Transaction[], month: string): number {
+  return items
+    .filter((item) => item.type === "expense" && item.date.startsWith(month))
+    .reduce((sum, item) => sum + item.amount, 0);
+}
+
 function Icon({ name }: { name: IconName }) {
   let shape: ReactNode;
   switch (name) {
@@ -196,6 +278,9 @@ function Icon({ name }: { name: IconName }) {
       break;
     case "transactions":
       shape = <><path d="M4 7h16M4 12h16M4 17h10" /><circle cx="18" cy="17" r="2.5" /></>;
+      break;
+    case "budget":
+      shape = <><path d="M4 19V5m0 14h16M7 15l4-4 3 2 5-6" /><path d="M16 7h3v3" /></>;
       break;
     case "lock":
       shape = <><rect x="5" y="10" width="14" height="11" rx="2" /><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3" /></>;
@@ -223,6 +308,9 @@ function Icon({ name }: { name: IconName }) {
       break;
     case "empty":
       shape = <><path d="M5 5h14v14H5z" /><path d="M8 9h8M8 13h5" /></>;
+      break;
+    case "transfer":
+      shape = <><path d="M4 7h15m0 0-3-3m3 3-3 3M20 17H5m0 0 3 3m-3-3 3-3" /></>;
       break;
     default:
       shape = null;
@@ -297,7 +385,7 @@ function AuthScreen({ mode, onModeChange, onSubmit, busy, error }: AuthScreenPro
   );
 }
 
-function TransactionDialog({ open, transaction, onClose, onSave }: TransactionDialogProps) {
+function TransactionDialog({ open, transaction, accounts, onClose, onSave }: TransactionDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [type, setType] = useState<TransactionType>("expense");
   const [form, setForm] = useState<TransactionForm>({
@@ -305,7 +393,7 @@ function TransactionDialog({ open, transaction, onClose, onSave }: TransactionDi
     category: CATEGORIES.expense[0],
     date: localDateString(),
     description: "",
-    account: ACCOUNTS[0],
+    accountId: "",
     note: ""
   });
   const [error, setError] = useState<string>("");
@@ -326,7 +414,7 @@ function TransactionDialog({ open, transaction, onClose, onSave }: TransactionDi
       category: transaction?.category || CATEGORIES[nextType][0],
       date: transaction?.date || localDateString(),
       description: transaction?.description || "",
-      account: transaction?.account || ACCOUNTS[0],
+      accountId: transaction?.accountId || accounts[0]?.id || "",
       note: transaction?.note || ""
     });
     setError("");
@@ -362,16 +450,21 @@ function TransactionDialog({ open, transaction, onClose, onSave }: TransactionDi
       setError("Nama transaksi wajib diisi.");
       return;
     }
+    if (!form.accountId) {
+      setError("Pilih akun atau dompet transaksi.");
+      return;
+    }
     const savedTransaction: Transaction = {
       id: transaction?.id || (globalThis.crypto && typeof globalThis.crypto.randomUUID === "function"
         ? globalThis.crypto.randomUUID()
         : `${Date.now()}-${Math.random().toString(16).slice(2)}`),
+      accountId: form.accountId,
+      account: accounts.find((account) => account.id === form.accountId)?.name || "",
       type,
       amount,
       category: form.category,
       date: form.date,
       description,
-      account: form.account,
       note: form.note.trim(),
       createdAt: transaction?.createdAt || Date.now()
     };
@@ -405,7 +498,7 @@ function TransactionDialog({ open, transaction, onClose, onSave }: TransactionDi
           <label className="field-group"><span className="field-label">Tanggal</span><input name="date" type="date" value={form.date} onChange={updateField} required /></label>
         </div>
         <label className="field-group"><span className="field-label">Nama transaksi</span><input name="description" type="text" maxLength={80} placeholder="Contoh: Belanja mingguan" value={form.description} onChange={updateField} required /></label>
-        <label className="field-group"><span className="field-label">Akun / dompet</span><select name="account" value={form.account} onChange={updateField}>{ACCOUNTS.map((account) => <option key={account}>{account}</option>)}</select></label>
+        <label className="field-group"><span className="field-label">Akun / dompet</span><select name="accountId" value={form.accountId} onChange={updateField} required><option value="">Pilih akun</option>{accounts.map((account) => <option key={account.id} value={account.id}>{account.name}</option>)}</select></label>
         <label className="field-group"><span className="field-label">Catatan <span className="optional">(opsional)</span></span><textarea name="note" rows={2} maxLength={180} placeholder="Tambahkan detail jika perlu" value={form.note} onChange={updateField} /></label>
         {error && <p className="form-error" role="alert">{error}</p>}
         <div className="dialog-actions">
@@ -417,8 +510,411 @@ function TransactionDialog({ open, transaction, onClose, onSave }: TransactionDi
   );
 }
 
+function WalletDialog({ open, wallet, onClose, onSave }: WalletDialogProps) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const [name, setName] = useState("");
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    if (open && !dialog.open) dialog.showModal();
+    if (!open && dialog.open) dialog.close();
+  }, [open]);
+
+  useEffect(() => {
+    if (open) setName(wallet?.name || "");
+  }, [open, wallet]);
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const trimmedName = name.trim();
+    if (trimmedName) onSave(trimmedName);
+  }
+
+  return (
+    <dialog
+      className="transaction-dialog"
+      ref={dialogRef}
+      aria-labelledby="wallet-dialog-title"
+      onClose={onClose}
+      onCancel={onClose}
+    >
+      <form onSubmit={submit}>
+        <div className="dialog-heading">
+          <div>
+            <p className="eyebrow">MANAJEMEN AKUN</p>
+            <h2 id="wallet-dialog-title">{wallet ? "Ubah nama akun" : "Tambah akun"}</h2>
+          </div>
+          <button className="icon-button dialog-close" type="button" aria-label="Tutup" onClick={onClose}>×</button>
+        </div>
+        <label className="field-group">
+          <span className="field-label">Nama bank atau dompet</span>
+          <input
+            type="text"
+            maxLength={40}
+            autoFocus
+            placeholder="Contoh: BCA, GoPay, Tunai"
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            required
+          />
+        </label>
+        {!wallet && <p className="wallet-dialog-note">Saldo akun baru dimulai dari Rp 0. Catat transaksi untuk memperbarui saldonya.</p>}
+        <div className="dialog-actions">
+          <button className="button button-secondary" type="button" onClick={onClose}>Batal</button>
+          <button className="button button-primary" type="submit">{wallet ? "Simpan nama" : "Tambah akun"}</button>
+        </div>
+      </form>
+    </dialog>
+  );
+}
+
+function TransferDialog({ open, accounts, onClose, onSave }: TransferDialogProps) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const [form, setForm] = useState<TransferForm>({
+    fromAccountId: "",
+    toAccountId: "",
+    amount: "",
+    date: localDateString(),
+    note: ""
+  });
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    if (open && !dialog.open) dialog.showModal();
+    if (!open && dialog.open) dialog.close();
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    setForm({
+      fromAccountId: accounts[0]?.id || "",
+      toAccountId: accounts[1]?.id || "",
+      amount: "",
+      date: localDateString(),
+      note: ""
+    });
+    setError("");
+  }, [open, accounts]);
+
+  function updateField(event: ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) {
+    setForm((current) => ({ ...current, [event.target.name]: event.target.value }));
+  }
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const amount = Number(form.amount);
+    if (!Number.isSafeInteger(amount) || amount <= 0) {
+      setError("Jumlah harus berupa angka bulat lebih besar dari 0.");
+      return;
+    }
+    if (!form.fromAccountId || !form.toAccountId || form.fromAccountId === form.toAccountId) {
+      setError("Pilih akun asal dan tujuan yang berbeda.");
+      return;
+    }
+    onSave({ ...form, amount });
+  }
+
+  return (
+    <dialog
+      className="transaction-dialog"
+      ref={dialogRef}
+      aria-labelledby="transfer-dialog-title"
+      onClose={onClose}
+      onCancel={onClose}
+    >
+      <form onSubmit={submit}>
+        <div className="dialog-heading">
+          <div>
+            <p className="eyebrow">PINDAH SALDO</p>
+            <h2 id="transfer-dialog-title">Transfer antar akun</h2>
+          </div>
+          <button className="icon-button dialog-close" type="button" aria-label="Tutup" onClick={onClose}>×</button>
+        </div>
+        <p className="wallet-dialog-note">Transfer hanya memindahkan saldo. Tidak dicatat sebagai pemasukan atau pengeluaran.</p>
+        <div className="form-grid">
+          <label className="field-group">
+            <span className="field-label">Dari akun</span>
+            <select name="fromAccountId" value={form.fromAccountId} onChange={updateField} required>
+              <option value="">Pilih akun</option>
+              {accounts.map((account) => <option key={account.id} value={account.id}>{account.name} — {formatCurrency(account.balance)}</option>)}
+            </select>
+          </label>
+          <label className="field-group">
+            <span className="field-label">Ke akun</span>
+            <select name="toAccountId" value={form.toAccountId} onChange={updateField} required>
+              <option value="">Pilih akun</option>
+              {accounts.map((account) => <option key={account.id} value={account.id}>{account.name}</option>)}
+            </select>
+          </label>
+        </div>
+        <div className="amount-input-wrap"><span>Rp</span><input name="amount" type="number" min="1" step="1" inputMode="numeric" placeholder="0" value={form.amount} onChange={updateField} required /></div>
+        <label className="field-group">
+          <span className="field-label">Tanggal</span>
+          <input name="date" type="date" value={form.date} onChange={updateField} required />
+        </label>
+        <label className="field-group">
+          <span className="field-label">Catatan <span className="optional">(opsional)</span></span>
+          <textarea name="note" rows={2} maxLength={180} placeholder="Contoh: Isi saldo e-wallet" value={form.note} onChange={updateField} />
+        </label>
+        {error && <p className="form-error" role="alert">{error}</p>}
+        <div className="dialog-actions">
+          <button className="button button-secondary" type="button" onClick={onClose}>Batal</button>
+          <button className="button button-primary" type="submit">Pindahkan saldo</button>
+        </div>
+      </form>
+    </dialog>
+  );
+}
+
+function WalletManagement({ accounts, transfers, onAdd, onRename, onDelete, onTransfer }: WalletManagementProps) {
+  const totalBalance = accounts.reduce((total, account) => total + account.balance, 0);
+
+  return (
+    <section className="wallet-management" id="akun">
+      <div className="wallet-page-heading">
+        <div>
+          <p className="eyebrow">SALDO TERPISAH</p>
+          <h1>Akun &amp; dompet</h1>
+          <p className="welcome-subtitle">Pantau uangmu di bank, tunai, dan e-wallet.</p>
+        </div>
+        <div className="wallet-page-actions">
+          <button className="button button-secondary" type="button" onClick={onTransfer} disabled={accounts.length < 2}>
+            <Icon name="transfer" />Transfer
+          </button>
+          <button className="button button-primary" type="button" onClick={onAdd}>
+            <Icon name="plus" />Tambah akun
+          </button>
+        </div>
+      </div>
+
+      <div className="wallet-total panel">
+        <div>
+          <p className="eyebrow">TOTAL SALDO SEMUA AKUN</p>
+          <strong>{formatCurrency(totalBalance)}</strong>
+        </div>
+        <span className="wallet-total-count">{accounts.length} akun</span>
+      </div>
+
+      {accounts.length === 0 ? (
+        <div className="panel wallet-empty">
+          <span className="empty-icon"><Icon name="wallet" /></span>
+          <strong>Belum ada akun atau dompet</strong>
+          <p>Tambahkan rekening atau dompet pertamamu. Saldo awal akun baru adalah Rp 0.</p>
+          <button className="button button-primary button-small" type="button" onClick={onAdd}>Tambah akun</button>
+        </div>
+      ) : (
+        <div className="wallet-grid">
+          {accounts.map((account) => (
+            <article className="panel wallet-card" key={account.id}>
+              <div className="wallet-card-heading">
+                <span className="wallet-card-icon"><Icon name="wallet" /></span>
+                <div className="wallet-card-actions">
+                  <button className="icon-button" type="button" aria-label={`Ubah nama ${account.name}`} title="Ubah nama" onClick={() => onRename(account)}><Icon name="edit" /></button>
+                  <button className="icon-button delete-button" type="button" aria-label={`Hapus ${account.name}`} title="Hapus akun" onClick={() => onDelete(account)}><Icon name="delete" /></button>
+                </div>
+              </div>
+              <span className="wallet-card-label">SALDO AKUN</span>
+              <strong className="wallet-card-balance">{formatCurrency(account.balance)}</strong>
+              <span className="wallet-card-name">{account.name}</span>
+            </article>
+          ))}
+        </div>
+      )}
+
+      <section className="panel transfer-history">
+        <div className="panel-heading">
+          <div><p className="eyebrow">RIWAYAT PERPINDAHAN</p><h2>Transfer antar akun</h2></div>
+        </div>
+        <p className="transfer-history-note">Transfer tidak mengubah total saldo keseluruhan dan tidak masuk ke laporan pemasukan atau pengeluaran.</p>
+        {transfers.length === 0 ? (
+          <p className="breakdown-empty">Belum ada transfer yang dicatat.</p>
+        ) : (
+          <div className="transfer-history-list">
+            {transfers.map((transfer) => (
+              <div className="transfer-history-row" key={transfer.id}>
+                <span className="transfer-history-icon"><Icon name="transfer" /></span>
+                <div className="transfer-history-copy">
+                  <strong>{transfer.fromAccount} <span>→</span> {transfer.toAccount}</strong>
+                  <small>{formatDate(transfer.date)}{transfer.note ? ` · ${transfer.note}` : ""}</small>
+                </div>
+                <strong className="transfer-history-amount">{formatCurrency(transfer.amount)}</strong>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+    </section>
+  );
+}
+
+function BudgetSummary({ budget, spending, month, onManage }: BudgetSummaryProps) {
+  const percentage = budget ? Math.round((spending / budget.amount) * 100) : 0;
+  const overBudget = Boolean(budget && spending > budget.amount);
+  const nearLimit = Boolean(budget && !overBudget && percentage >= 80);
+
+  return (
+    <section className={`panel budget-summary ${overBudget ? "over-budget" : nearLimit ? "near-budget" : ""}`} aria-label="Anggaran bulan ini">
+      <div className="budget-summary-copy">
+        <p className="eyebrow">ANGGARAN BULANAN</p>
+        <h2>{budget ? formatCurrency(budget.amount) : "Belum diatur"}</h2>
+        <p>
+          {!budget
+            ? `Tentukan batas pengeluaran untuk ${formatMonth(month)}.`
+            : overBudget
+              ? `Pengeluaran melewati batas sebesar ${formatCurrency(spending - budget.amount)}.`
+              : nearLimit
+                ? `Anggaran hampir habis — tersisa ${formatCurrency(budget.amount - spending)}.`
+                : `${formatCurrency(Math.max(budget.amount - spending, 0))} tersisa dari anggaran bulan ini.`}
+        </p>
+      </div>
+      {budget && (
+        <div className="budget-summary-progress">
+          <div className="budget-summary-progress-label">
+            <span>Terpakai</span><strong>{formatCurrency(spending)} · {percentage}%</strong>
+          </div>
+          <div className="budget-progress-track" role="progressbar" aria-label="Penggunaan anggaran bulan ini" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(percentage, 100)}>
+            <div className="budget-progress-fill" style={{ width: `${Math.min(percentage, 100)}%` }} />
+            <span className="budget-warning-mark" aria-hidden="true" />
+          </div>
+        </div>
+      )}
+      <button className="button button-secondary budget-summary-action" type="button" onClick={onManage}>
+        {budget ? "Kelola anggaran" : "Atur anggaran"}
+      </button>
+    </section>
+  );
+}
+
+function BudgetManagement({ month, budget, spending, loading, onMonthChange, onSave }: BudgetManagementProps) {
+  const [amount, setAmount] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const percentage = budget ? Math.round((spending / budget.amount) * 100) : 0;
+  const overBudget = Boolean(budget && spending > budget.amount);
+  const nearLimit = Boolean(budget && !overBudget && percentage >= 80);
+  const remaining = budget ? Math.max(budget.amount - spending, 0) : 0;
+
+  useEffect(() => {
+    setAmount(budget ? String(budget.amount) : "");
+    setError("");
+  }, [month, budget]);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const parsedAmount = Number(amount);
+    if (!Number.isSafeInteger(parsedAmount) || parsedAmount <= 0) {
+      setError("Anggaran harus berupa angka bulat lebih besar dari 0.");
+      return;
+    }
+    setSaving(true);
+    setError("");
+    try {
+      await onSave(month, parsedAmount);
+    } catch (saveError) {
+      setError(errorMessage(saveError, "Anggaran tidak dapat disimpan."));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const statusMessage = loading
+    ? "Memuat anggaran bulan ini..."
+    : !budget
+      ? "Anggaran belum diatur untuk bulan ini."
+      : overBudget
+        ? `Batas terlampaui sebesar ${formatCurrency(spending - budget.amount)}. Pertimbangkan untuk meninjau pengeluaranmu.`
+        : nearLimit
+          ? `Kamu telah menggunakan ${percentage}% anggaran. Sisa ${formatCurrency(remaining)}.`
+          : `Pengeluaran masih dalam batas aman. Sisa ${formatCurrency(remaining)}.`;
+
+  return (
+    <section className="budget-management">
+      <div className="budget-page-heading">
+        <div>
+          <p className="eyebrow">RENCANA PENGELUARAN</p>
+          <h1>Anggaran bulanan</h1>
+          <p className="welcome-subtitle">Tetapkan batas pengeluaran dan pantau pemakaiannya setiap bulan.</p>
+        </div>
+        <label className="budget-month-field">
+          <span>Bulan anggaran</span>
+          <input type="month" value={month} onChange={(event) => {
+            if (event.target.value) onMonthChange(event.target.value);
+          }} />
+        </label>
+      </div>
+
+      <article className={`panel budget-panel ${overBudget ? "over-budget" : nearLimit ? "near-budget" : ""}`}>
+        <div className="budget-panel-heading">
+          <div>
+            <p className="eyebrow">RINGKASAN · {formatMonth(month).toLocaleUpperCase("id-ID")}</p>
+            <h2>{budget ? formatCurrency(budget.amount) : "Belum ada batas anggaran"}</h2>
+          </div>
+          {budget && <span className={`budget-percent ${overBudget ? "danger" : nearLimit ? "warning" : ""}`}>{percentage}% terpakai</span>}
+        </div>
+
+        {budget ? (
+          <>
+            <div className="budget-progress-track budget-large-track" role="progressbar" aria-label={`Penggunaan anggaran ${formatMonth(month)}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(percentage, 100)}>
+              <div className="budget-progress-fill" style={{ width: `${Math.min(percentage, 100)}%` }} />
+              <span className="budget-warning-mark" aria-hidden="true" />
+            </div>
+            <div className="budget-stats">
+              <div><span>Sudah digunakan</span><strong>{formatCurrency(spending)}</strong></div>
+              <div><span>Sisa anggaran</span><strong>{formatCurrency(remaining)}</strong></div>
+              <div><span>Batas bulanan</span><strong>{formatCurrency(budget.amount)}</strong></div>
+            </div>
+          </>
+        ) : (
+          <p className="budget-empty-note">
+            {spending > 0
+              ? `Pengeluaran bulan ini ${formatCurrency(spending)}. Tentukan batas untuk mulai memantau pemakaian.`
+              : "Tetapkan batas pengeluaran untuk mulai memantau pemakaian anggaranmu."}
+          </p>
+        )}
+
+        <p className={`budget-status-message ${overBudget ? "danger" : nearLimit ? "warning" : ""}`} role={overBudget ? "alert" : "status"} aria-live="polite">
+          <span className="budget-status-dot" aria-hidden="true" />{statusMessage}
+        </p>
+
+        <form className="budget-form" onSubmit={submit}>
+          <label className="budget-form-field">
+            <span className="field-label">{budget ? "Ubah batas anggaran" : "Tentukan batas anggaran"}</span>
+            <span className="budget-amount-input">
+              <span>Rp</span>
+              <input
+                type="number"
+                min="1"
+                step="1"
+                inputMode="numeric"
+                value={amount}
+                onChange={(event) => setAmount(event.target.value)}
+                placeholder="Contoh: 5000000"
+                aria-label={`Batas anggaran ${formatMonth(month)}`}
+                required
+              />
+            </span>
+          </label>
+          <button className="button button-primary" type="submit" disabled={saving || loading}>
+            {saving ? "Menyimpan..." : budget ? "Simpan perubahan" : "Simpan anggaran"}
+          </button>
+        </form>
+        {error && <p className="form-error" role="alert">{error}</p>}
+        <p className="budget-threshold-note">Peringatan akan muncul saat penggunaan mencapai 80%. Pengeluaran di luar bulan terpilih tidak dihitung.</p>
+      </article>
+    </section>
+  );
+}
+
 function App() {
   const [transactions, setTransactions] = useState<Transaction[]>([]);
+  const [accounts, setAccounts] = useState<Wallet[]>([]);
+  const [transfers, setTransfers] = useState<Transfer[]>([]);
+  const [budgets, setBudgets] = useState<Record<string, Budget | null>>({});
+  const [budgetMonth, setBudgetMonth] = useState(currentMonthKey());
+  const [budgetLoadingMonth, setBudgetLoadingMonth] = useState<string | null>(null);
   const [toast, setToast] = useState("");
   const [authStatus, setAuthStatus] = useState<AuthStatus>("checking");
   const [authMode, setAuthMode] = useState<AuthMode>("login");
@@ -431,6 +927,9 @@ function App() {
   const [typeFilter, setTypeFilter] = useState<TransactionFilter>("all");
   const [monthFilter, setMonthFilter] = useState("");
   const [activeNav, setActiveNav] = useState<NavSection>("dashboard");
+  const [walletDialogOpen, setWalletDialogOpen] = useState(false);
+  const [editingWallet, setEditingWallet] = useState<Wallet | null>(null);
+  const [transferDialogOpen, setTransferDialogOpen] = useState(false);
   const currentMonth = currentMonthKey();
   const todayLabel = new Intl.DateTimeFormat("id-ID", {
     weekday: "long", day: "numeric", month: "long", year: "numeric"
@@ -466,6 +965,27 @@ function App() {
     return transactions;
   }
 
+  async function loadWallets(): Promise<Wallet[]> {
+    const { accounts: savedAccounts } = requirePayload(
+      await apiRequest<{ accounts: Wallet[] }>("/api/accounts")
+    );
+    return savedAccounts;
+  }
+
+  async function loadTransfers(): Promise<Transfer[]> {
+    const { transfers: savedTransfers } = requirePayload(
+      await apiRequest<{ transfers: Transfer[] }>("/api/transfers")
+    );
+    return savedTransfers;
+  }
+
+  async function loadBudget(month: string): Promise<Budget | null> {
+    const { budget } = requirePayload(
+      await apiRequest<{ budget: Budget | null }>(`/api/budgets/${month}`)
+    );
+    return budget;
+  }
+
   useEffect(() => {
     let active = true;
     async function restoreSession() {
@@ -474,9 +994,18 @@ function App() {
           await apiRequest<{ user: AuthUser }>("/api/auth/me")
         );
         const savedTransactions = await loadAccountTransactions();
+        const [savedAccounts, savedTransfers, savedBudget] = await Promise.all([
+          loadWallets(),
+          loadTransfers(),
+          loadBudget(currentMonth)
+        ]);
         if (!active) return;
         setUser(currentUser);
         setTransactions(savedTransactions);
+        setAccounts(savedAccounts);
+        setTransfers(savedTransfers);
+        setBudgets({ [currentMonth]: savedBudget });
+        if (savedAccounts.length === 0) setActiveNav("akun");
         setAuthStatus("authenticated");
       } catch (error) {
         if (!active) return;
@@ -487,6 +1016,24 @@ function App() {
     restoreSession();
     return () => { active = false; };
   }, []);
+
+  useEffect(() => {
+    if (authStatus !== "authenticated" || Object.prototype.hasOwnProperty.call(budgets, budgetMonth)) return;
+    let active = true;
+    setBudgetLoadingMonth(budgetMonth);
+    async function fetchBudget() {
+      try {
+        const savedBudget = await loadBudget(budgetMonth);
+        if (active) setBudgets((current) => ({ ...current, [budgetMonth]: savedBudget }));
+      } catch (error) {
+        if (active) showToast(errorMessage(error, "Anggaran tidak dapat dimuat."));
+      } finally {
+        if (active) setBudgetLoadingMonth(null);
+      }
+    }
+    void fetchBudget();
+    return () => { active = false; };
+  }, [authStatus, budgetMonth, budgets]);
 
   useEffect(() => {
     if (!toast) return undefined;
@@ -501,7 +1048,7 @@ function App() {
   const monthlyExpense = monthlyTransactions
     .filter((item) => item.type === "expense")
     .reduce((sum, item) => sum + item.amount, 0);
-  const balance = transactions.reduce((sum, item) => sum + (item.type === "income" ? item.amount : -item.amount), 0);
+  const balance = accounts.reduce((sum, account) => sum + account.balance, 0);
 
   const visibleTransactions = useMemo(() => {
     const normalizedSearch = search.trim().toLocaleLowerCase("id-ID");
@@ -539,8 +1086,17 @@ function App() {
         })
       );
       const savedTransactions = await loadAccountTransactions();
+      const [savedAccounts, savedTransfers, savedBudget] = await Promise.all([
+        loadWallets(),
+        loadTransfers(),
+        loadBudget(currentMonth)
+      ]);
       setUser(currentUser);
       setTransactions(savedTransactions);
+      setAccounts(savedAccounts);
+      setTransfers(savedTransfers);
+      setBudgets({ [currentMonth]: savedBudget });
+      if (savedAccounts.length === 0) setActiveNav("akun");
       setAuthStatus("authenticated");
       setAuthError("");
       setToast(authMode === "register" ? "Akun berhasil dibuat." : "");
@@ -556,6 +1112,9 @@ function App() {
       await apiRequest("/api/auth/logout", { method: "POST" });
       setUser(null);
       setTransactions([]);
+      setAccounts([]);
+      setTransfers([]);
+      setBudgets({});
       setAuthStatus("unauthenticated");
       setAuthMode("login");
     } catch (error) {
@@ -564,6 +1123,11 @@ function App() {
   }
 
   function openDialog(transaction: Transaction | null = null) {
+    if (accounts.length === 0) {
+      setActiveNav("akun");
+      showToast("Tambahkan akun atau dompet terlebih dahulu.");
+      return;
+    }
     setEditingTransaction(transaction);
     setDialogOpen(true);
   }
@@ -576,6 +1140,29 @@ function App() {
   async function saveTransaction(transaction: Transaction): Promise<void> {
     const transactionId = editingTransaction?.id;
     const isEditing = transactionId !== undefined;
+    const affectedMonths = new Set([
+      ...(editingTransaction ? [editingTransaction.date.slice(0, 7)] : []),
+      transaction.date.slice(0, 7)
+    ]);
+    let knownBudgets = budgets;
+    let budgetCheckError = "";
+    const missingBudgetMonths = [...affectedMonths].filter(
+      (month) => !Object.prototype.hasOwnProperty.call(knownBudgets, month)
+    );
+    if (missingBudgetMonths.length > 0) {
+      try {
+        const loadedBudgets = await Promise.all(
+          missingBudgetMonths.map(async (month) => [month, await loadBudget(month)] as const)
+        );
+        for (const [month, monthBudget] of loadedBudgets) {
+          knownBudgets = { ...knownBudgets, [month]: monthBudget };
+        }
+        setBudgets(knownBudgets);
+      } catch (error) {
+        budgetCheckError = errorMessage(error, "Status anggaran tidak dapat diperiksa.");
+        console.error("Gagal memuat anggaran sebelum menyimpan transaksi:", error);
+      }
+    }
     try {
       const saved = requirePayload(await apiRequest<{ transaction: Transaction }>(
         isEditing ? `/api/transactions/${transactionId}` : "/api/transactions",
@@ -589,9 +1176,34 @@ function App() {
           ? current.map((item) => item.id === transactionId ? saved.transaction : item)
           : [...current, saved.transaction]
       ));
+      setAccounts(await loadWallets());
       setDialogOpen(false);
       setEditingTransaction(null);
-      showToast(isEditing ? "Perubahan transaksi tersimpan." : "Transaksi berhasil dicatat.");
+      const budgetAlert = [...affectedMonths].map((month) => {
+        const monthBudget = knownBudgets[month];
+        if (!monthBudget) return "";
+        const previousSpending = monthlyExpenseFor(transactions, month);
+        const oldExpense = editingTransaction?.type === "expense" && editingTransaction.date.startsWith(month)
+          ? editingTransaction.amount
+          : 0;
+        const newExpense = transaction.type === "expense" && transaction.date.startsWith(month)
+          ? transaction.amount
+          : 0;
+        const nextSpending = previousSpending - oldExpense + newExpense;
+        if (nextSpending <= previousSpending) return "";
+        if (previousSpending <= monthBudget.amount && nextSpending > monthBudget.amount) {
+          return `Anggaran ${formatMonth(month)} terlampaui. Pengeluaran sudah ${formatCurrency(nextSpending)}.`;
+        }
+        if (previousSpending < monthBudget.amount * 0.8 && nextSpending >= monthBudget.amount * 0.8) {
+          return `Peringatan: penggunaan anggaran ${formatMonth(month)} sudah mencapai ${Math.round((nextSpending / monthBudget.amount) * 100)}%.`;
+        }
+        return "";
+      }).find(Boolean);
+      const savedMessage = isEditing ? "Perubahan transaksi tersimpan." : "Transaksi berhasil dicatat.";
+      showToast(
+        budgetAlert ||
+          (budgetCheckError ? `${savedMessage} Status anggaran tidak dapat diperiksa: ${budgetCheckError}` : savedMessage)
+      );
     } catch (error) {
       showToast(errorMessage(error, "Transaksi tidak dapat disimpan."));
     }
@@ -602,6 +1214,7 @@ function App() {
     try {
       await apiRequest<unknown>(`/api/transactions/${transaction.id}`, { method: "DELETE" });
       setTransactions((current) => current.filter((item) => item.id !== transaction.id));
+      setAccounts(await loadWallets());
       showToast("Transaksi berhasil dihapus.");
     } catch (error) {
       showToast(errorMessage(error, "Transaksi tidak dapat dihapus."));
@@ -646,10 +1259,97 @@ function App() {
     setMonthFilter("");
   }
 
+  function openWalletDialog(wallet: Wallet | null = null): void {
+    setEditingWallet(wallet);
+    setWalletDialogOpen(true);
+  }
+
+  function closeWalletDialog(): void {
+    setWalletDialogOpen(false);
+    setEditingWallet(null);
+  }
+
+  async function saveWallet(name: string): Promise<void> {
+    const isEditing = editingWallet !== null;
+    try {
+      if (editingWallet) {
+        await apiRequest<{ account: Wallet }>(`/api/accounts/${editingWallet.id}`, {
+          method: "PUT",
+          body: JSON.stringify({ name })
+        });
+      } else {
+        await apiRequest<{ account: Wallet }>("/api/accounts", {
+          method: "POST",
+          body: JSON.stringify({ name })
+        });
+      }
+      setAccounts(await loadWallets());
+      if (isEditing) setTransactions(await requirePayload(
+        await apiRequest<{ transactions: Transaction[] }>("/api/transactions")
+      ).transactions);
+      closeWalletDialog();
+      showToast(isEditing ? "Nama akun berhasil diperbarui." : "Akun berhasil ditambahkan dengan saldo Rp 0.");
+    } catch (error) {
+      showToast(errorMessage(error, "Akun tidak dapat disimpan."));
+    }
+  }
+
+  async function saveBudget(month: string, amount: number): Promise<void> {
+    const { budget: savedBudget } = requirePayload(
+      await apiRequest<{ budget: Budget }>(`/api/budgets/${month}`, {
+        method: "PUT",
+        body: JSON.stringify({ amount })
+      })
+    );
+    setBudgets((current) => ({ ...current, [month]: savedBudget }));
+    showToast(`Anggaran ${formatMonth(month)} berhasil disimpan.`);
+  }
+
+  async function deleteWallet(wallet: Wallet): Promise<void> {
+    const confirmed = window.confirm(
+      `Hapus akun "${wallet.name}"? Semua transaksi dan transfer terkait akan dihapus permanen.`
+    );
+    if (!confirmed) return;
+    try {
+      await apiRequest<unknown>(`/api/accounts/${wallet.id}`, { method: "DELETE" });
+      const [savedTransactions, savedAccounts, savedTransfers] = await Promise.all([
+        apiRequest<{ transactions: Transaction[] }>("/api/transactions"),
+        loadWallets(),
+        loadTransfers()
+      ]);
+      setTransactions(requirePayload(savedTransactions).transactions);
+      setAccounts(savedAccounts);
+      setTransfers(savedTransfers);
+      showToast(`Akun "${wallet.name}" dan riwayat terkait telah dihapus.`);
+    } catch (error) {
+      showToast(errorMessage(error, "Akun tidak dapat dihapus."));
+    }
+  }
+
+  async function saveTransfer(transfer: Omit<TransferForm, "amount"> & { amount: number }): Promise<void> {
+    try {
+      await apiRequest<{ transfer: Transfer }>("/api/transfers", {
+        method: "POST",
+        body: JSON.stringify(transfer)
+      });
+      const [savedAccounts, savedTransfers] = await Promise.all([loadWallets(), loadTransfers()]);
+      setAccounts(savedAccounts);
+      setTransfers(savedTransfers);
+      setTransferDialogOpen(false);
+      showToast("Saldo berhasil dipindahkan. Transfer tidak mengubah pemasukan atau pengeluaran.");
+    } catch (error) {
+      showToast(errorMessage(error, "Transfer tidak dapat diproses."));
+    }
+  }
+
   const topCategory = spendingByCategory[0];
   const topCategoryShare = topCategory && monthlyExpense
     ? Math.round((topCategory[1] / monthlyExpense) * 100)
     : 0;
+  const currentBudget = budgets[currentMonth];
+  const selectedBudget = budgets[budgetMonth];
+  const selectedBudgetLoading = budgetLoadingMonth === budgetMonth;
+  const selectedMonthExpense = monthlyExpenseFor(transactions, budgetMonth);
   const hasFilters = Boolean(search || typeFilter !== "all" || monthFilter);
 
   if (authStatus === "checking") {
@@ -671,7 +1371,7 @@ function App() {
   return (
     <div className="app-shell">
       <aside className="sidebar">
-        <a className="brand" href="#dashboard" aria-label="RuangUang beranda">
+        <a className="brand" href="#dashboard" aria-label="RuangUang beranda" onClick={() => setActiveNav("dashboard")}>
           <span className="brand-mark"><Icon name="wallet" /></span>
           <span>ruang<span className="brand-light">uang</span></span>
         </a>
@@ -682,6 +1382,12 @@ function App() {
           </a>
           <a className={`nav-link ${activeNav === "transaksi" ? "active" : ""}`} href="#transaksi" aria-current={activeNav === "transaksi" ? "page" : undefined} onClick={() => setActiveNav("transaksi")}>
             <Icon name="transactions" /><span>Transaksi</span>
+          </a>
+          <a className={`nav-link ${activeNav === "akun" ? "active" : ""}`} href="#akun" aria-current={activeNav === "akun" ? "page" : undefined} onClick={() => setActiveNav("akun")}>
+            <Icon name="wallet" /><span>Akun</span>
+          </a>
+          <a className={`nav-link ${activeNav === "anggaran" ? "active" : ""}`} href="#anggaran" aria-current={activeNav === "anggaran" ? "page" : undefined} onClick={() => setActiveNav("anggaran")}>
+            <Icon name="budget" /><span>Anggaran</span>
           </a>
         </nav>
         <div className="sidebar-bottom">
@@ -700,7 +1406,7 @@ function App() {
 
       <main className="main-content" id="dashboard">
         <header className="topbar">
-          <div className="breadcrumb"><span>RuangUang</span><span className="breadcrumb-slash">/</span><strong>Dashboard</strong></div>
+          <div className="breadcrumb"><span>RuangUang</span><span className="breadcrumb-slash">/</span><strong>{activeNav === "akun" ? "Akun & dompet" : activeNav === "anggaran" ? "Anggaran" : activeNav === "transaksi" ? "Transaksi" : "Dashboard"}</strong></div>
           <div className="topbar-right">
             <span className="today-label">{todayLabel}</span>
             <span className="top-avatar" aria-hidden="true">RU</span>
@@ -708,6 +1414,26 @@ function App() {
           </div>
         </header>
         <div className="page-content">
+          {activeNav === "akun" ? (
+            <WalletManagement
+              accounts={accounts}
+              transfers={transfers}
+              onAdd={() => openWalletDialog()}
+              onRename={(wallet) => openWalletDialog(wallet)}
+              onDelete={deleteWallet}
+              onTransfer={() => setTransferDialogOpen(true)}
+            />
+          ) : activeNav === "anggaran" ? (
+            <BudgetManagement
+              month={budgetMonth}
+              budget={selectedBudget}
+              spending={selectedMonthExpense}
+              loading={selectedBudgetLoading}
+              onMonthChange={setBudgetMonth}
+              onSave={saveBudget}
+            />
+          ) : (
+            <>
           <section className="welcome-row">
             <div>
               <p className="eyebrow">IKHTISAR</p>
@@ -741,6 +1467,16 @@ function App() {
               footnote={<>Untuk {formatMonth(currentMonth)}</>}
             />
           </section>
+
+          <BudgetSummary
+            budget={currentBudget}
+            spending={monthlyExpense}
+            month={currentMonth}
+            onManage={() => {
+              setBudgetMonth(currentMonth);
+              setActiveNav("anggaran");
+            }}
+          />
 
           <section className="content-grid">
             <article className="panel transactions-panel" id="transaksi">
@@ -831,13 +1567,28 @@ function App() {
           <footer className="page-footer">
             <span>RuangUang {new Date().getFullYear()}</span><span>Dibuat untuk mengelola keuangan dengan lebih sadar.</span>
           </footer>
+            </>
+          )}
         </div>
       </main>
       <TransactionDialog
         open={dialogOpen}
         transaction={editingTransaction}
+        accounts={accounts}
         onClose={closeDialog}
         onSave={saveTransaction}
+      />
+      <WalletDialog
+        open={walletDialogOpen}
+        wallet={editingWallet}
+        onClose={closeWalletDialog}
+        onSave={saveWallet}
+      />
+      <TransferDialog
+        open={transferDialogOpen}
+        accounts={accounts}
+        onClose={() => setTransferDialogOpen(false)}
+        onSave={saveTransfer}
       />
       {toast && <div className="toast visible" role="status" aria-live="polite">{toast}</div>}
     </div>

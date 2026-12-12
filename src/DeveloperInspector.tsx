@@ -26,11 +26,16 @@ const sourceFiles = import.meta.glob<string>("/src/**/*.{ts,tsx}", {
 });
 
 const sourceTargets: SourceTarget[] = [
+  { selector: 'dialog[aria-labelledby="wallet-dialog-title"]', file: "src/App.tsx", component: "WalletDialog", needle: "function WalletDialog(" },
+  { selector: 'dialog[aria-labelledby="transfer-dialog-title"]', file: "src/App.tsx", component: "TransferDialog", needle: "function TransferDialog(" },
   { selector: ".transaction-dialog", file: "src/App.tsx", component: "TransactionDialog", needle: "function TransactionDialog(" },
   { selector: ".auth-card", file: "src/App.tsx", component: "AuthScreen", needle: "function AuthScreen(" },
   { selector: ".transaction-icon", file: "src/App.tsx", component: "TransactionIcon", needle: "function TransactionIcon(" },
   { selector: "svg", file: "src/App.tsx", component: "Icon", needle: "function Icon(" },
   { selector: ".summary-card", file: "src/App.tsx", component: "SummaryCard", needle: "function SummaryCard(" },
+  { selector: ".wallet-card", file: "src/App.tsx", component: "WalletCard", needle: 'className="panel wallet-card"' },
+  { selector: ".transfer-history", file: "src/App.tsx", component: "TransferHistory", needle: 'className="panel transfer-history"' },
+  { selector: ".wallet-management", file: "src/App.tsx", component: "WalletManagement", needle: "function WalletManagement(" },
   { selector: ".sidebar", file: "src/App.tsx", component: "Sidebar", needle: 'className="sidebar"' },
   { selector: ".topbar", file: "src/App.tsx", component: "Topbar", needle: 'className="topbar"' },
   { selector: ".welcome-row", file: "src/App.tsx", component: "DashboardHeader", needle: 'className="welcome-row"' },
